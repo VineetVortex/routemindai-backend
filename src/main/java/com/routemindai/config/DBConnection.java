@@ -12,6 +12,12 @@ public class DBConnection {
     private static final String USER =
         "routemind_user";
 
+    private static String required(String key) throws SQLException {
+        String value = System.getenv(key);
+        if (value == null || value.isBlank()) throw new SQLException("Missing " + key);
+        return value;
+    }
+
     public static Connection getConnection()
             throws SQLException {
         try {
@@ -25,7 +31,21 @@ public class DBConnection {
             );
         }
 
-        String password = System.getenv("DB_PASSWORD");
+        boolean cloud = Boolean.parseBoolean(System.getenv("ROUTEMIND_CLOUD"));
+        String url = URL;
+        String user = USER;
+        if (cloud) {
+            String host = required("PGHOST");
+            String port = required("PGPORT");
+            String database = required("PGDATABASE");
+            if (!host.matches("[a-zA-Z0-9.-]+") || !port.matches("[0-9]{1,5}")
+                    || !database.matches("[a-zA-Z0-9_-]+")) {
+                throw new SQLException("Invalid database endpoint");
+            }
+            url = "jdbc:postgresql://" + host + ":" + port + "/" + database + "?connectTimeout=5";
+            user = required("PGUSER");
+        }
+        String password = System.getenv(cloud ? "PGPASSWORD" : "DB_PASSWORD");
 
         if (password == null || password.isBlank()) {
 
@@ -35,7 +55,7 @@ public class DBConnection {
         }
 
         return DriverManager.getConnection(
-            URL, USER, password
+            url, user, password
         );
     }
 }

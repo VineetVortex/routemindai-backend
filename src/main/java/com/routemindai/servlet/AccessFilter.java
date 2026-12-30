@@ -59,16 +59,22 @@ public final class AccessFilter extends HttpFilter {
 
         res.setHeader("Cache-Control", "no-store");
 
-        // Local workspace security
-        if (!InetAddress.getByName(req.getRemoteAddr())
-                .isLoopbackAddress()
-                || "cross-site".equals(
-                    req.getHeader("Sec-Fetch-Site"))) {
-
-            fail(res, 403, "Local workspace only");
+        boolean cloud = Boolean.parseBoolean(System.getenv("ROUTEMIND_CLOUD"));
+        boolean trusted;
+        if (cloud) {
+            String key = System.getenv("PROXY_SECRET");
+            String supplied = req.getHeader("X-RouteMind-Proxy");
+            trusted = key != null && key.length() >= 32 && supplied != null
+                && java.security.MessageDigest.isEqual(
+                    key.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                    supplied.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        } else {
+            trusted = InetAddress.getByName(req.getRemoteAddr()).isLoopbackAddress();
+        }
+        if (!trusted || "cross-site".equals(req.getHeader("Sec-Fetch-Site"))) {
+            fail(res, 403, "Untrusted request");
             return;
         }
-
         var session = req.getSession(false);
 
         String path = req.getServletPath();
@@ -132,6 +138,11 @@ public final class AccessFilter extends HttpFilter {
                 "Account database unavailable"
             );
 
+            return;
+        }
+
+        if (cloud && !enabled) {
+            fail(res, 503, "Administrator setup required");
             return;
         }
 
