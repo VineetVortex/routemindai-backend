@@ -38,7 +38,7 @@ public class ModelRegistry {
 
             String id = model.get("id").getAsString();
 
-            if (id.endsWith(":free")) {
+            if (OpenRouterClient.freeId(id)) {
                 available.add(id);
             }
         }
@@ -54,7 +54,7 @@ public class ModelRegistry {
             throws Exception {
 
         return model != null
-            && model.endsWith(":free")
+            && OpenRouterClient.freeId(model)
             && getAvailableModels().contains(model);
     }
 
@@ -63,6 +63,7 @@ public class ModelRegistry {
 
         List<String> models = getAvailableModels();
 
+        if (models.contains("openrouter/free")) return "openrouter/free";
         String preferred =
             "google/gemma-4-31b-it:free";
 

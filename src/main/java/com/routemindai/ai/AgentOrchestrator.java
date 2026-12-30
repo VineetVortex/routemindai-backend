@@ -65,22 +65,28 @@ public class AgentOrchestrator {
             );
 
             if (answer == null || answer.isBlank()) {
-                throw new IllegalStateException(
-                    "Empty model response"
-                );
+                result.addProperty("status", "ERROR");
+                result.addProperty("errorCode", "EMPTY_RESPONSE");
+                return result;
             }
-
             result.addProperty("status", "SUCCESS");
             result.addProperty("analysis", answer);
 
+        } catch (OpenRouterClient.ProviderFailure e) {
+            result.addProperty("status", "ERROR");
+            result.addProperty("errorCode", e.code);
+        } catch (java.net.http.HttpTimeoutException e) {
+            result.addProperty("status", "ERROR");
+            result.addProperty("errorCode", "TIMEOUT");
         } catch (InterruptedException e) {
 
             Thread.currentThread().interrupt();
 
             result.addProperty("status", "ERROR");
-            result.addProperty("analysis", "Request interrupted");
+            result.addProperty("errorCode", "INTERRUPTED");
 
         } catch (Exception e) {
+            result.addProperty("errorCode", "UNAVAILABLE");
 
             result.addProperty("status", "ERROR");
             result.addProperty(
@@ -157,6 +163,12 @@ public class AgentOrchestrator {
             );
         }
 
+        // The router may choose an already selected model. Keep agent lists concrete.
+        if (!selectedMode.equals("quick")) {
+            selected.remove("openrouter/free");
+            if (selected.isEmpty()) throw new IllegalArgumentException("No individual models available");
+            if ("openrouter/free".equals(preferred)) preferred = selected.get(0);
+        }
         selected.remove(preferred);
         selected.add(0, preferred);
 

@@ -13,6 +13,29 @@ import com.google.gson.JsonParser;
 
 public class OpenRouterClient {
 
+    // Only pass stable categories to callers. Provider bodies may contain prompt data.
+    static final class ProviderFailure extends Exception {
+        private static final long serialVersionUID = 1L;
+        final String code;
+
+        ProviderFailure(int status) {
+            super("OpenRouter HTTP " + status);
+            code = switch (status) {
+                case 429 -> "RATE_LIMITED";
+                case 401 -> "INVALID_KEY";
+                case 402 -> "QUOTA";
+                case 403 -> "PROVIDER_DENIED";
+                case 400, 413, 422 -> "REQUEST_REJECTED";
+                case 408, 504 -> "TIMEOUT";
+                default -> "UNAVAILABLE";
+            };
+        }
+    }
+
+    static boolean freeId(String id) {
+        return id != null && (id.endsWith(":free") || "openrouter/free".equals(id));
+    }
+
     private static final String BASE_URL =
         "https://openrouter.ai/api/v1";
 
@@ -68,7 +91,7 @@ public class OpenRouterClient {
         for (var item : models) {
             JsonObject model = item.getAsJsonObject();
 
-            if (model.get("id").getAsString().endsWith(":free")) {
+            if (freeId(model.get("id").getAsString())) {
                 freeModels.add(model);
             }
         }
@@ -82,7 +105,7 @@ public class OpenRouterClient {
         String userPrompt
     ) throws Exception {
 
-        if (model == null || !model.endsWith(":free")) {
+        if (!freeId(model)) {
             throw new IllegalArgumentException(
                 "Only free models are allowed"
             );
@@ -122,19 +145,30 @@ public class OpenRouterClient {
             HttpResponse.BodyHandlers.ofString()
         );
 
-        if (response.statusCode() != 200) {
-            throw new IllegalStateException(
-                "OpenRouter HTTP Error: " + response.statusCode()
-            );
-        }
+        return readAnswer(response.statusCode(), response.body());
+    }
 
-        return JsonParser.parseString(response.body())
-            .getAsJsonObject()
-            .getAsJsonArray("choices")
-            .get(0)
-            .getAsJsonObject()
-            .getAsJsonObject("message")
-            .get("content")
-            .getAsString();
+    static String readAnswer(int status, String body) throws ProviderFailure {
+        if (status != 200) throw new ProviderFailure(status);
+        JsonObject json = JsonParser.parseString(body).getAsJsonObject();
+        if (json.has("error") && !json.get("error").isJsonNull()) throw failure(json);
+        JsonArray choices = json.getAsJsonArray("choices");
+        if (choices == null || choices.isEmpty()) return "";
+        JsonObject choice = choices.get(0).getAsJsonObject();
+        if (choice.has("error") && !choice.get("error").isJsonNull()) throw failure(choice);
+        if (!choice.has("message") || !choice.get("message").isJsonObject()) return "";
+        var text = choice.getAsJsonObject("message").get("content");
+        return text != null && text.isJsonPrimitive() && text.getAsJsonPrimitive().isString()
+            ? text.getAsString() : "";
+    }
+
+    private static ProviderFailure failure(JsonObject json) {
+        var error = json.get("error");
+        if (error.isJsonObject()) {
+            var code = error.getAsJsonObject().get("code");
+            if (code != null && code.isJsonPrimitive() && code.getAsString().matches("[0-9]{3}"))
+                return new ProviderFailure(Integer.parseInt(code.getAsString()));
+        }
+        return new ProviderFailure(502);
     }
 }
