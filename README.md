@@ -1,117 +1,76 @@
-# RouteMindAI Backend
+# RouteMindAI · Java backend
 
-Java Servlet + JDBC + PostgreSQL REST backend for **RouteMindAI** — an Indian logistics network explorer, freight route planner, and disruption simulator.
+**AI-Powered Multi-Agent Supply Chain Risk Navigator**
 
-**Frontend repository:** https://github.com/VineetVortex/routemindai-frontend
+[React workspace](https://github.com/VineetVortex/routemindai-frontend) · [Java service](https://github.com/VineetVortex/routemindai-backend) · [HTTP contract](https://github.com/VineetVortex/routemindai-frontend/blob/main/API_DOCUMENTATION.md)
 
----
+A delayed shipment can change which route is feasible and how much stock a warehouse can promise. RouteMindAI brings the transport network, shipment events and inventory movements into one local workspace. Dispatchers can compare alternatives, simulate disruptions and review risks before making a decision.
 
-## Tech Stack
-
-- **Java** (Maven compiler release `21`)
-- **Jakarta Servlet API** `6.0.0` (deployed on **Apache Tomcat 10.1**)
-- **PostgreSQL JDBC Driver** `42.7.8` (tested with **PostgreSQL 19**)
-- **Gson** `2.13.2`
-- **Maven** WAR packaging (`routemindai-backend.war`)
-
----
-
-## Project Structure
-
-```text
-pom.xml
-src/
-  main/
-    java/com/routemindai/
-      config/
-        DBConnection.java         JDBC connection helper (reads DB_PASSWORD from env)
-      servlet/
-        HealthServlet.java        GET /api/health
-        PortServlet.java          GET /api/ports
-        RouteServlet.java         GET /api/routes
-        NetworkServlet.java       GET /api/network (requires V001 migration)
-        ShipmentServlet.java      GET/POST/PUT /api/shipments/* (requires V002 migration)
-        InventoryServlet.java     GET/POST/PUT /api/inventory (requires V003 migration)
-    resources/db/migration/
-      V001__reviewed_network.sql  Optional reviewed geometry & coordinate provenance tables
-      V002__shipments.sql         Persistent shipments & shipment_events tables
-      V003__inventory.sql         Persistent inventory_items table
-  test/
-    java/com/routemindai/test/
-      DatabaseTest.java           Standalone main() connectivity smoke test
+```mermaid
+flowchart LR
+    UI[React 19 + Leaflet] --> Proxy[Vite /api]
+    Proxy --> Java[Tomcat 10.1 + Jakarta Servlets]
+    Java -->|JDBC| DB[(PostgreSQL)]
+    Java -->|Java HTTP Client| AI[OpenRouter]
+    UI --> Worker[Route planning worker]
+    Worker --> Geo[Local rail graph and GeoJSON]
 ```
 
----
+## Run both projects
 
-## REST API Endpoints
+Install Git, a JDK supporting release 21, Maven 3.9+, PostgreSQL 19 and Node.js 26 with npm. Use two sibling checkouts.
 
-Base path when deployed on Tomcat 10.1:
-
-```text
-http://localhost:8080/routemindai-backend/api
+```sh
+git clone https://github.com/VineetVortex/routemindai-backend.git
+git clone https://github.com/VineetVortex/routemindai-frontend.git
+cd routemindai-backend
+mvn test
+mvn clean package
 ```
 
-| Method | Path | Description | Requires |
-| --- | --- | --- | --- |
-| `GET` | `/api/health` | Backend, database, and overall health status | Base schema |
-| `GET` | `/api/ports` | Logistics hubs (`portId`, code, type, city, state, coordinates) | `public.ports` |
-| `GET` | `/api/routes` | Active/inactive routes joined with source and destination hubs | `public.routes` + `public.ports` |
-| `GET` | `/api/network` | Reviewed geometry and coordinate provenance metadata | `V001__reviewed_network.sql` |
-| `GET` | `/api/shipments` | List persistent shipments | `V002__shipments.sql` |
-| `GET` | `/api/shipments/{id}` | Fetch a single shipment | `V002__shipments.sql` |
-| `GET` | `/api/shipments/{id}/events` | Fetch status event history for a shipment | `V002__shipments.sql` |
-| `POST` | `/api/shipments` | Create a shipment on an active route | `V002__shipments.sql` |
-| `PUT` | `/api/shipments/{id}` | Update shipment status with optimistic locking (`version`) | `V002__shipments.sql` |
-| `GET` | `/api/inventory` | List persistent inventory items | `V003__inventory.sql` |
-| `POST` | `/api/inventory` | Create an inventory item (unique SKU per warehouse) | `V003__inventory.sql` |
-| `PUT` | `/api/inventory` | Update an inventory item with optimistic locking (`version`) | `V003__inventory.sql` |
+1. Follow [database and account setup](https://github.com/VineetVortex/routemindai-frontend/blob/main/DATABASE_SETUP.md). On a fresh database apply V000, optional V001 and V002 through V005 once in order. V000 supplies empty network tables. Use the [synthetic EX26 guide](https://github.com/VineetVortex/routemindai-frontend/blob/main/scripts/EX26-DEMO.md) on an isolated demonstration installation for sample records.
+2. Set `DB_PASSWORD` in Tomcat's process environment and optionally `OPENROUTER_API_KEY` for AI. Keep both out of Vite. Copy `target/routemindai-backend.war` into Tomcat 10.1's webapps directory and start Tomcat on port 8080. Alternatively publish the Maven WAR project from Eclipse with context root `routemindai-backend`.
+3. Check [health](http://localhost:8080/routemindai-backend/api/health). From the frontend checkout run the following commands.
 
----
-
-## Database & Environment Setup
-
-`DBConnection.java` connects to:
-
-- **URL:** `jdbc:postgresql://localhost:5432/routemindai`
-- **User:** `routemind_user`
-- **Password:** read from environment variable **`DB_PASSWORD`** (never hardcoded)
-
-### Set `DB_PASSWORD` before starting Tomcat
-
-In PowerShell (current session) or in Eclipse Tomcat Launch Configuration → *Environment*:
-
-```powershell
-$env:DB_PASSWORD = "<your-postgres-password>"
+```sh
+npm ci
+npm run lint
+npm test
+npm run build
+npm run dev
 ```
 
-### SQL Migrations (Additive, Non-Destructive)
+Open [localhost:5173](http://localhost:5173). The default Axios base is `/api`. Vite proxies it to Tomcat and rewrites cookie paths. Leave `VITE_API_BASE_URL` unset for this setup. A static build needs its own API proxy and SPA fallback.
 
-Base tables (`public.ports` and `public.routes`) must already exist in the `routemindai` database. Review and apply the optional migrations manually in `pgAdmin` or `psql`:
+## Demonstration
 
-1. `src/main/resources/db/migration/V001__reviewed_network.sql` — adds `route_geometry` and `port_coordinate_sources`
-2. `src/main/resources/db/migration/V002__shipments.sql` — adds `shipments` and `shipment_events`
-3. `src/main/resources/db/migration/V003__inventory.sql` — adds `inventory_items`
+- Provision an administrator before first use and sign in. The UI blocks account-free LOCAL mode. Check the dashboard, select demo data and compare shipment status with available and reserved stock by warehouse.
+- Open the network map, filter services and compare routes in the planner. Play or pause a simulated journey. Movement is illustrative, **not live GPS**. Synthetic inactive services may be hidden by active-only filters.
+- Review analytics, rankings and reports. In the Intelligence Center, inspect the context before asking Copilot a question. Only send data approved for external processing.
 
----
+## API and storage
 
-## Running Locally (Eclipse + Tomcat 10.1)
+Paths below are relative to `/api`. Jakarta Servlet 6 handlers use Gson for JSON and JDBC for database access.
 
-1. Start **PostgreSQL** and ensure database `routemindai` is reachable on port `5432`.
-2. Import this folder in **Eclipse JEE** as an existing Maven project (`routemindai-backend`).
-3. Configure **Apache Tomcat 10.1** with context path `/routemindai-backend` on port `8080`.
-4. Add `DB_PASSWORD` to the Tomcat server's environment variables.
-5. Run/Publish on Tomcat, then verify:
-   ```text
-   http://localhost:8080/routemindai-backend/api/health
-   ```
-6. Start the frontend from `routemindai-frontend` (`npm run dev`), which proxies `/api` to Tomcat during development.
+| Method | Path | Purpose |
+|---|---|---|
+| GET | /health, /ports, /routes, /network | Health, network lists and optional reviewed geometry |
+| GET, POST, DELETE | /session | Read identity, sign in or sign out |
+| GET, POST | /shipments | List or create shipments |
+| GET, PUT | /shipments/{id} | Inspect or update a shipment |
+| GET, POST | /shipments/{id}/events | Read or append status events |
+| GET, POST, PUT | /inventory | Read, create or update stock |
+| GET | /ai/models | Discover free model IDs |
+| POST | /ai/analyze | Analyze a brief using mode, data and optional model |
 
----
+Shipments store plan snapshots and versioned events. V004 adds stock reservations, movement history and demo flags. V005 adds accounts and customer assignment. With accounts enabled, use the session cookie and CSRF header for writes. Sessions expire after 30 idle minutes. Keep the app and proxy on loopback.
 
-## Notes & Known Limitations
+## Intelligence workflow
 
-- `DatabaseTest.java` is a standalone `main()` connectivity check (not a JUnit test class), so Maven Surefire discovers `0` automated test methods.
-- Write endpoints (`/api/shipments`, `/api/inventory`) have no authentication/authorization layer yet and are intended for local development and classroom demonstration only.
-- Cross-origin requests rely on the Vite dev proxy unless CORS headers are configured on the server.
-- No `.gitignore` file is stored inside this folder; a separate versioned copy is kept locally in `C:\Users\vinee\routemindai-backend-gitignore-v1\.gitignore` and wired via Git `core.excludesFile` so `target/`, `.classpath`, `.project`, `.settings/`, `*.war`, and `.env` remain excluded.
-- Full audit details and hub coordinate verification are documented in the frontend repository (`BACKEND_INTEGRATION_STATUS.md` and `DATA_VERIFICATION_REPORT.md`).
+The model registry caches nonempty discovery results for ten minutes and filters IDs ending in `:free`. Quick, Multi-Agent and Deep request up to 1, 5 and 14 agents respectively, subject to availability. Roles cover route planning, inventory, delivery performance and supply chain risk. Java schedules work with CompletableFuture and a shared semaphore limits simultaneous agent calls to three. Partial responses retain successful analyses. Model discovery does not establish that inference will succeed.
+
+## Verification and limits
+
+Node tests exercise routing, simulation, operations and AI response handling. Maven compiles the Java checks and packages the WAR. The standalone Java checks require separate execution in a disposable environment. Review scripts before running them because some write demo records. Never use a working database as a test fixture.
+
+This is a local demonstration. Route estimates depend on input quality and AI recommendations require review. Future work includes automated servlet integration tests, deployment hardening and additional independently reviewed freight geometry.
