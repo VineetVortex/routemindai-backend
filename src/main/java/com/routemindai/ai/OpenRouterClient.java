@@ -21,6 +21,7 @@ public class OpenRouterClient {
         ProviderFailure(int status) {
             super("OpenRouter HTTP " + status);
             code = switch (status) {
+                case 404 -> "MODEL_NOT_FOUND";
                 case 429 -> "RATE_LIMITED";
                 case 401 -> "INVALID_KEY";
                 case 402 -> "QUOTA";
@@ -91,7 +92,12 @@ public class OpenRouterClient {
         for (var item : models) {
             JsonObject model = item.getAsJsonObject();
 
-            if (freeId(model.get("id").getAsString())) {
+            String id = model.get("id").getAsString();
+            var architecture = model.getAsJsonObject("architecture");
+            if (architecture != null && architecture.has("output_modalities")
+                    && !architecture.getAsJsonArray("output_modalities")
+                        .contains(new com.google.gson.JsonPrimitive("text"))) continue;
+            if (freeId(id) && !id.contains("toolcall")) {
                 freeModels.add(model);
             }
         }
@@ -102,7 +108,8 @@ public class OpenRouterClient {
     public static String chat(
         String model,
         String systemPrompt,
-        String userPrompt
+        String userPrompt,
+        Duration timeout
     ) throws Exception {
 
         if (!freeId(model)) {
@@ -134,7 +141,7 @@ public class OpenRouterClient {
             .header("Authorization", "Bearer " + getApiKey())
             .header("Content-Type", "application/json")
             .header("X-Title", "RouteMindAI")
-            .timeout(Duration.ofSeconds(90))
+            .timeout(timeout)
             .POST(HttpRequest.BodyPublishers.ofString(
                 body.toString()
             ))
@@ -149,6 +156,11 @@ public class OpenRouterClient {
     }
 
     static String readAnswer(int status, String body) throws ProviderFailure {
+        if (status == 429) {
+            String reason = body.toLowerCase(java.util.Locale.ROOT);
+            if (reason.contains("free-models-per-day") || reason.contains("daily limit")
+                    || reason.contains("daily quota")) throw new ProviderFailure(402);
+        }
         if (status != 200) throw new ProviderFailure(status);
         JsonObject json = JsonParser.parseString(body).getAsJsonObject();
         if (json.has("error") && !json.get("error").isJsonNull()) throw failure(json);
