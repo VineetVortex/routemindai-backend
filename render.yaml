@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: routemindai-backend
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: ROUTEMIND_CLOUD
+        value: "true"
+      - key: PORT
+        value: "10000"
+      - key: PROXY_SECRET
+        sync: false
+      - key: DB_URL
+        sync: false
+      - key: DB_USER
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+      - key: OPENROUTER_API_KEY
+        sync: false
